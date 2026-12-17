@@ -1,0 +1,60 @@
+name: Build Stardive IPAs
+
+on:
+  push:
+    paths:
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build unsigned iCTRL runner IPA
+        run: |
+          mkdir -p output
+          cd vendor/iCTRL
+          ICTRL_BUNDLE_PREFIX=com.stardive.local UNSIGNED=1 make ipa
+          cd ../..
+          find vendor/iCTRL -maxdepth 3 -name "*.ipa" -exec cp {} output/ \;
+
+      - name: Build unsigned Stardive IPA (Debug)
+        run: |
+          cat <<'EOF' > Config/Local.xcconfig
+          STARDIVE_BUNDLE_PREFIX = com.stardive.local
+          DEVELOPMENT_TEAM =
+          EOF
+
+          xcodegen generate
+
+          xcodebuild \
+            -project Stardive.xcodeproj \
+            -scheme Stardive \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/stardive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+          mkdir -p build/ipa/Payload
+          cp -R build/stardive/Build/Products/Debug-iphoneos/Stardive.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../../output/Stardive.ipa Payload)
+
+      - name: Verify outputs
+        run: ls -lh output/
+
+      - name: Upload IPAs
+        uses: actions/upload-artifact@v4
+        with:
+          name: stardive-ipas
+          path: output/*.ipa
